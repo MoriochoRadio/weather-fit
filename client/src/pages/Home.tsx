@@ -1,6 +1,6 @@
 /**
- * Weather Fit — 기상 아틀리에: 날씨의 수치와 옷차림 결정을 한 화면에서 연결한다.
- * Design note: Deep Canopy, editorial spread, tactile imagery, clear action hierarchy.
+ * Weather Fit — 재단 작업대: 날씨는 줄자로 재고, 코디는 재단 매트 위에 펼쳐 놓는다.
+ * 한 화면 안에서 "오늘 날씨 → 오늘의 한 벌 → 나가기 전 챙길 것" 순서로 읽힌다.
  */
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -9,30 +9,35 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
-  CircleCheck,
   Clock3,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
   CloudRain,
   CloudSun,
-  Droplets,
   Download,
   Footprints,
   Layers3,
   MapPin,
+  Navigation,
   RefreshCw,
   Share2,
   ShieldCheck,
   Shirt,
-  SlidersHorizontal,
+  Snowflake,
   Star,
+  Sun,
   SunMedium,
-  Thermometer,
+  Trash2,
   Upload,
   Wind,
+  X,
 } from "lucide-react";
 
-import type * as React from "react";
-
+import ItemIcon from "@/components/ItemIcon";
 import OutfitSilhouette from "@/components/OutfitSilhouette";
+import TapeMeasure from "@/components/TapeMeasure";
 import { OUTFITS, STYLE_LABELS as OUTFIT_STYLE_LABELS } from "@/data/outfits";
 import { PROVINCES } from "@/data/regions";
 import { rainAlert } from "@/engine/rain";
@@ -44,6 +49,12 @@ import type { Outfit, TempBand } from "@/types";
 // public/assets는 배포 base(GitHub Pages의 /weather-fit/) 아래에 그대로 놓인다.
 // 경로를 하드코딩하면 로컬 개발과 저장소 이름 변경에서 깨지므로 BASE_URL을 기준으로 만든다.
 const ASSET_BASE = `${import.meta.env.BASE_URL}assets/`;
+
+// 지역 데이터의 첫 묶음 이름은 "수도권·광역시"라 부산·대구 아래에도 "수도권"이 붙어 보였다.
+// 저장된 지역 id(묶음 이름 포함)는 그대로 두고 화면에 보이는 이름만 바꾼다.
+function regionLabel(subtitle: string) {
+  return subtitle === "수도권·광역시" ? "특별·광역시" : subtitle;
+}
 
 // 예보 요청 일수와 주간 예보·주간 준비가 보는 일수를 한 곳에서 맞춘다.
 const FORECAST_DAYS = 7;
@@ -74,14 +85,6 @@ const CITIES: City[] = PROVINCES.flatMap((province) =>
 const DEFAULT_CITY: City = CITIES.find((c) => c.name === "서울") ?? CITIES[0];
 
 const STYLE_LABELS: Record<StyleId, string> = OUTFIT_STYLE_LABELS;
-
-
-/**
- * 기상 아틀리에 전용 룩 이미지 매핑. 스타일·체감 기온·강수 조건을 분리해
- * 추천 근거와 같은 실루엣이 카드에서 바로 읽히도록 한다.
- */
-const OUTFIT_IMAGE_MAP: Partial<Record<`${StyleId}-${TempBand}`, { src: string; alt: string }>> = {};
-const RAIN_OUTFIT_IMAGE_MAP: Partial<Record<StyleId, { src: string; alt: string }>> = {};
 
 const STORAGE_KEYS = {
   city: "weatherfit-studio-city",
@@ -176,9 +179,22 @@ function weatherLabel(code: number) {
 }
 
 function weatherIcon(code: number) {
-  return [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(code) ? CloudRain : CloudSun;
+  if (code === 0) return Sun;
+  if ([1, 2].includes(code)) return CloudSun;
+  if (code === 3) return Cloud;
+  if ([45, 48].includes(code)) return CloudFog;
+  if ([51, 53, 55, 56, 57].includes(code)) return CloudDrizzle;
+  if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return CloudRain;
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return Snowflake;
+  if ([95, 96, 99].includes(code)) return CloudLightning;
+  return CloudSun;
 }
 
+function feelingWord(apparent: number) {
+  if (apparent >= 28) return "더움";
+  if (apparent <= 12) return "쌀쌀함";
+  return "가벼움";
+}
 
 
 function dayName(date: string, short = false) {
@@ -310,7 +326,6 @@ export default function Home() {
   const [preparedTomorrow, setPreparedTomorrow] = useState<string[]>(() => readStorage<string[]>("weather-fit-prepared-tomorrow", []));
   const [favoriteCities, setFavoriteCities] = useState<City[]>(() => readStorage<City[]>(STORAGE_KEYS.favoriteCities, []));
   const [lookRecords, setLookRecords] = useState<Record<string, LookRecord>>(() => readStorage<Record<string, LookRecord>>(STORAGE_KEYS.lookRecords, {}));
-  const [outfitImageFailed, setOutfitImageFailed] = useState(false);
   const [cityOpen, setCityOpen] = useState(false);
   const [citySearch, setCitySearch] = useState("");
   const [notice, setNotice] = useState("");
@@ -318,6 +333,8 @@ export default function Home() {
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const weatherRequestId = useRef(0);
   const cityTriggerRef = useRef<HTMLButtonElement>(null);
+  const cityMenuRef = useRef<HTMLDivElement>(null);
+  const citySearchRef = useRef<HTMLInputElement>(null);
 
   const loadWeather = useCallback(async (target: City, silent = false) => {
     const requestId = ++weatherRequestId.current;
@@ -374,7 +391,6 @@ export default function Home() {
   useEffect(() => writeStorage("weather-fit-prepared-tomorrow", preparedTomorrow), [preparedTomorrow]);
   useEffect(() => writeStorage(STORAGE_KEYS.favoriteCities, favoriteCities), [favoriteCities]);
   useEffect(() => writeStorage(STORAGE_KEYS.lookRecords, lookRecords), [lookRecords]);
-  useEffect(() => setOutfitImageFailed(false), [style, weather?.current.apparent_temperature, weather?.daily.precipitation_probability_max[0]]);
 
   useEffect(() => {
     if (!cityOpen) return;
@@ -384,9 +400,28 @@ export default function Home() {
         requestAnimationFrame(() => cityTriggerRef.current?.focus());
       }
     };
+    // 지역 창 바깥을 누르면 닫는다 — 열린 채로 남아 아래 화면을 가리던 문제.
+    const closeOnOutside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (cityMenuRef.current?.contains(target) || cityTriggerRef.current?.contains(target)) return;
+      setCityOpen(false);
+    };
     window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    window.addEventListener("pointerdown", closeOnOutside);
+    // 열자마자 바로 검색할 수 있도록 검색칸으로 초점을 옮긴다.
+    requestAnimationFrame(() => citySearchRef.current?.focus());
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("pointerdown", closeOnOutside);
+    };
   }, [cityOpen]);
+
+  // 안내 문구는 몇 초 뒤 스스로 사라진다. 닫기 버튼도 그대로 둔다.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     const captureInstallPrompt = (event: Event) => {
@@ -468,9 +503,6 @@ export default function Home() {
   const isSaved = saved.includes(outfitId);
   const isWorn = worn.includes(outfitId);
   const rainRisk = (weather?.daily.precipitation_probability_max[0] ?? 0) >= 50;
-  // 생성 완료 자산만 이 매핑에 등록한다. 실패한 생성 작업은 기존 옷장 비주얼로 안전하게 대체한다.
-  const outfitImage = rainRisk ? RAIN_OUTFIT_IMAGE_MAP[style] : OUTFIT_IMAGE_MAP[`${style}-${weatherBand}`];
-  const shouldShowOutfitImage = Boolean(outfitImage && !outfitImageFailed);
   const PreparednessIcon = weather ? getPreparedness(weather).icon : Shirt;
   const WeatherIcon = weather ? weatherIcon(weather.current.weather_code) : CloudSun;
   const missingPieces = [outfit.top, outfit.bottom, outfit.shoes, outfit.accessory].filter((item) => missing.includes(item));
@@ -487,7 +519,11 @@ export default function Home() {
   const timelineMin = hourlyTimeline.length ? Math.min(...hourlyTimeline.map((item) => item.temperature)) : 0;
   const timelineMax = hourlyTimeline.length ? Math.max(...hourlyTimeline.map((item) => item.temperature)) : 0;
   const timelineRange = Math.max(1, timelineMax - timelineMin);
-  const timelinePoints = hourlyTimeline.map((item, index) => `${hourlyTimeline.length === 1 ? 50 : 6 + (88 * index) / (hourlyTimeline.length - 1)},${39 - ((item.temperature - timelineMin) / timelineRange) * 28}`).join(" ");
+  // 주간 예보의 최저~최고 막대는 7일 전체를 한 눈금으로 재야 날마다 비교된다.
+  const weekDays = weather ? weather.daily.time.slice(0, FORECAST_DAYS) : [];
+  const weekLow = weather && weekDays.length ? Math.min(...weekDays.map((_, i) => weather.daily.temperature_2m_min[i] ?? 0)) : 0;
+  const weekHigh = weather && weekDays.length ? Math.max(...weekDays.map((_, i) => weather.daily.temperature_2m_max[i] ?? 0)) : 0;
+  const weekSpan = Math.max(1, weekHigh - weekLow);
   const fitSignals = weather ? [
     { label: "체감 기준", value: `${Math.round(weather.current.apparent_temperature)}°`, detail: comfort === "warmer" ? "추위를 타는 기준으로 한 단계 보온" : comfort === "cooler" ? "더위를 타는 기준으로 한 단계 가볍게" : "현재 체감을 그대로 반영" },
     { label: "강수 대응", value: `${weather.daily.precipitation_probability_max[0] ?? 0}%`, detail: (weather.daily.precipitation_probability_max[0] ?? 0) >= 50 ? `${rainWindow ? `${rainWindow} 이후` : "오늘"} 비 대비로 자동 보정` : "가벼운 외출 기준" },
@@ -702,41 +738,70 @@ export default function Home() {
     }
   };
 
+  const feelsNow = weather ? weather.current.apparent_temperature : null;
+  const referenceTemp = (weather?.current.apparent_temperature ?? 20) + comfortOffset;
+  const piecesList: { field: "outer" | "top" | "bottom" | "shoes" | "acc"; label: string; value: string }[] = [
+    ...(outfit.outer ? [{ field: "outer" as const, label: "아우터", value: outfit.outer }] : []),
+    { field: "top", label: "상의", value: outfit.top },
+    { field: "bottom", label: "하의", value: outfit.bottom },
+    { field: "shoes", label: "신발", value: outfit.shoes },
+    { field: "acc", label: "포인트", value: outfit.accessory },
+  ];
+  const segmented = <T extends string>(key: string, label: string, options: [T, string][], value: T, onChange: (next: T) => void) => (
+    <div className="condition">
+      <span className="condition-label" id={`condition-${key}`}>{label}</span>
+      <div className="segmented" role="group" aria-labelledby={`condition-${key}`}>
+        {options.map(([id, text]) => (
+          <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>{text}</button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
-    <div className="weather-fit-app">
-      <header className="app-header">
-        <a className="brand-lockup" href="#today" aria-label="Weather Fit 홈으로">
-          <img src={`${ASSET_BASE}weather-fit-logo.webp`} alt="" className="brand-mark" />
-          <span>
-            <strong>Weather Fit</strong>
-            <small>daily dressing index</small>
-          </span>
-        </a>
-        <div className="header-meta">
-          <span className="today-date">{formatKoreanDate()}</span>
-          <button ref={cityTriggerRef} type="button" className="city-trigger" onClick={() => setCityOpen((open) => !open)} aria-expanded={cityOpen} aria-controls="city-menu" aria-haspopup="dialog">
-            <MapPin size={15} strokeWidth={1.9} /> {city.name} <ChevronDown size={14} />
-          </button>
-          <button type="button" className="icon-button" onClick={() => void loadWeather(city)} aria-label="날씨 새로고침" title="날씨 새로고침">
-            <RefreshCw size={17} strokeWidth={1.8} />
-          </button>
+    <div className="wf">
+      <header className="wf-header">
+        <div className="wf-header-inner">
+          <a className="brand" href="#today" aria-label="Weather Fit 처음으로">
+            <img src={`${ASSET_BASE}weather-fit-logo.webp`} alt="" width="36" height="36" />
+            <span>Weather Fit</span>
+          </a>
+          <span className="header-date">{formatKoreanDate()}</span>
+          <div className="header-actions">
+            <button ref={cityTriggerRef} type="button" className="city-trigger" onClick={() => setCityOpen((open) => !open)} aria-expanded={cityOpen} aria-controls="city-menu" aria-haspopup="dialog">
+              <MapPin size={16} strokeWidth={2} aria-hidden="true" />
+              <span>{city.name}</span>
+              <ChevronDown size={15} aria-hidden="true" className="city-trigger-chevron" />
+            </button>
+            <button type="button" className="icon-button" onClick={() => void loadWeather(city)} aria-label="날씨 새로고침" title="날씨 새로고침">
+              <RefreshCw size={18} strokeWidth={1.9} className={loadState === "loading" ? "is-spinning" : undefined} />
+            </button>
+          </div>
         </div>
         {cityOpen && (
-          <div id="city-menu" className="city-menu" role="dialog" aria-modal="true" aria-label="지역 선택">
-            <div className="city-menu-head"><span>어디의 날씨를 볼까요?</span><div><button type="button" onClick={useLocation}>현재 위치 사용</button><button type="button" className="city-favorite-toggle" onClick={toggleFavoriteCity} aria-pressed={isCityFavorite}><Star size={13} fill={isCityFavorite ? "currentColor" : "none"} /> {isCityFavorite ? "저장됨" : "이 지역 저장"}</button></div></div>
+          <div id="city-menu" ref={cityMenuRef} className="city-sheet" role="dialog" aria-label="지역 선택">
+            <div className="city-sheet-head">
+              <strong>어디의 날씨를 볼까요?</strong>
+              <button type="button" className="icon-button is-plain" onClick={() => { setCityOpen(false); requestAnimationFrame(() => cityTriggerRef.current?.focus()); }} aria-label="지역 선택 닫기"><X size={18} /></button>
+            </div>
             <input
+              ref={citySearchRef}
               className="city-search"
               type="search"
               value={citySearch}
               onChange={(event) => setCitySearch(event.target.value)}
-              placeholder={`지역 검색 (전국 ${CITIES.length}곳)`}
+              placeholder={`지역 검색 · 전국 ${CITIES.length}곳`}
               aria-label="지역 검색"
             />
+            <div className="city-sheet-tools">
+              <button type="button" onClick={useLocation}><Navigation size={15} aria-hidden="true" /> 현재 위치</button>
+              <button type="button" onClick={toggleFavoriteCity} aria-pressed={isCityFavorite}><Star size={15} fill={isCityFavorite ? "currentColor" : "none"} aria-hidden="true" /> {isCityFavorite ? `${city.name} 저장됨` : `${city.name} 저장`}</button>
+            </div>
             <div className="city-option-list">
               {visibleCities.length === 0 && <p className="city-empty">검색 결과가 없어요. 시·군·구 이름으로 찾아보세요.</p>}
               {visibleCities.map((item) => (
-                <button key={item.id} type="button" className={city.id === item.id ? "city-option is-active" : "city-option"} onClick={() => selectCity(item)}>
-                  <span><strong>{item.name}</strong><small>{item.subtitle}</small></span>{city.id === item.id && <Check size={16} />}
+                <button key={item.id} type="button" className="city-option" aria-current={city.id === item.id ? "true" : undefined} onClick={() => selectCity(item)}>
+                  <span>{item.name}</span><small>{regionLabel(item.subtitle)}</small>{city.id === item.id && <Check size={16} aria-hidden="true" />}
                 </button>
               ))}
             </div>
@@ -744,128 +809,143 @@ export default function Home() {
         )}
       </header>
 
-      {notice && <div className="notice" role="status" aria-live="polite"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="안내 닫기">닫기</button></div>}
-      {installPrompt && <section className="pwa-install-cue" aria-label="Weather Fit 앱 설치"><Download size={18} strokeWidth={1.7} /><div><strong>Weather Fit을 앱처럼 사용하세요.</strong><span>홈 화면에 설치하면 날씨와 코디를 더 빠르게 확인할 수 있어요.</span></div><button type="button" onClick={() => void installApp()}>앱으로 설치</button></section>}
+      {notice && <div className="toast" role="status" aria-live="polite"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="안내 닫기"><X size={16} /></button></div>}
 
-      <main id="today" className="content-shell">
-        {errorText && <div className="connection-note" role="status"><CloudRain size={16} /> {errorText}<button type="button" onClick={() => void loadWeather(city)}>다시 시도</button></div>}
+      <main id="today" className="wf-main">
+        <h1 className="sr-only">Weather Fit — {city.name} 오늘의 코디</h1>
 
-        {favoriteCities.length > 0 && <nav className="favorite-rail" aria-label="즐겨찾는 지역 빠른 전환"><span>자주 보는 지역</span><div>{favoriteCities.map((item) => <button key={item.id} type="button" className={item.id === city.id ? "favorite-city is-active" : "favorite-city"} onClick={() => selectCity(item)} aria-current={item.id === city.id ? "page" : undefined}><MapPin size={13} /> {item.name}</button>)}</div><button type="button" className="favorite-manage" onClick={() => setCityOpen(true)}>관리</button></nav>}
+        {installPrompt && <section className="install-cue" aria-label="앱 설치"><Download size={18} aria-hidden="true" /><p><strong>홈 화면에 설치</strong>하면 아침마다 더 빨리 열 수 있어요.</p><button type="button" className="btn btn-quiet" onClick={() => void installApp()}>앱으로 설치</button></section>}
 
-        {weatherRisks.length > 0 && <section className="weather-alerts" aria-label="오늘의 외출 주의" role="status"><div className="weather-alerts-title"><AlertTriangle size={19} strokeWidth={1.8} /><div><span>Weather attention</span><strong>오늘의 외출 주의</strong></div></div><ul>{weatherRisks.map((risk) => <li key={risk.id} className={`weather-alert is-${risk.level}`}><strong>{risk.label}</strong><p>{risk.detail}</p><small>{risk.action}</small></li>)}</ul></section>}
+        {errorText && weather && <div className="connection-note" role="status"><CloudRain size={18} aria-hidden="true" /><p>{errorText}</p><button type="button" className="btn btn-quiet" onClick={() => void loadWeather(city)}>다시 시도</button></div>}
 
-        <section className="weather-hero" aria-label="오늘의 날씨">
-          <div className="hero-image" aria-hidden="true" style={{ "--hero-image": `url(${ASSET_BASE}weather-fit-hero.webp)` } as React.CSSProperties} />
-          <div className="hero-copy">
-            <p className="eyebrow">{city.subtitle} · {weather ? dayName(weather.daily.time[0]) : "기상 연결 중"}</p>
+        {favoriteCities.length > 0 && <nav className="favorite-rail" aria-label="자주 보는 지역"><div>{favoriteCities.map((item) => <button key={item.id} type="button" className="chip" onClick={() => selectCity(item)} aria-current={item.id === city.id ? "page" : undefined}>{item.name}</button>)}</div><button type="button" className="link-button" onClick={() => setCityOpen(true)}>지역 관리</button></nav>}
+
+        {weatherRisks.length > 0 && <section className="alerts" aria-labelledby="alerts-heading"><h2 id="alerts-heading" className="alerts-title"><AlertTriangle size={18} aria-hidden="true" /> 외출 주의</h2><ul>{weatherRisks.map((risk) => <li key={risk.id} className={`alert is-${risk.level}`}><strong>{risk.label}</strong><p>{risk.detail} <b>{risk.action}</b></p></li>)}</ul></section>}
+
+        <div className="wf-grid">
+          <section className="panel weather" aria-labelledby="weather-heading">
+            <h2 id="weather-heading" className="weather-place">{city.name}<span>{regionLabel(city.subtitle)}{weather ? ` · ${dayName(weather.daily.time[0])}` : ""}</span></h2>
             {loadState === "loading" && !weather ? (
-              <div className="hero-loading"><span className="loading-line long" /><span className="loading-line short" /></div>
-            ) : weather ? (
+              <div className="weather-loading" aria-label="날씨를 불러오는 중"><span /><span /><span /></div>
+            ) : weather && feelsNow !== null ? (
               <>
-                <div className="temperature-monolith"><span>{Math.round(weather.current.temperature_2m)}</span><sup>°</sup><div><WeatherIcon size={22} strokeWidth={1.4} /><strong>{weatherLabel(weather.current.weather_code)}</strong></div></div>
-                <p className="hero-summary">오늘의 체감은 <strong>{weather.current.apparent_temperature >= 28 ? "더움" : weather.current.apparent_temperature <= 12 ? "쌀쌀함" : "가벼움"}</strong>에 가까워요. 옷의 공기층을 조절해 보세요.</p>
-                <p className={errorText ? "weather-as-of is-cached" : "weather-as-of"}><Clock3 size={13} /> {errorText ? "마지막 확인" : "기상 기준"} {formatWeatherTimestamp(weather.current.time)}</p>
+                <div className="now">
+                  <p className="now-temp"><span className="num">{Math.round(weather.current.temperature_2m)}</span><span className="now-unit">°C</span></p>
+                  <p className="now-condition"><WeatherIcon size={30} strokeWidth={1.6} aria-hidden="true" /><span>{weatherLabel(weather.current.weather_code)}</span><span className="now-feels">체감 <b className="num-inline">{Math.round(feelsNow)}°</b> · {feelingWord(feelsNow)}</span></p>
+                </div>
+                <p className="now-summary">{reasonFor(weather)}</p>
+                <TapeMeasure feels={feelsNow} reference={referenceTemp} min={weather.daily.temperature_2m_min[0]} max={weather.daily.temperature_2m_max[0]} band={weatherBand} />
+                <dl className="facts">
+                  <div><dt>강수</dt><dd className={(weather.daily.precipitation_probability_max[0] ?? 0) >= 50 ? "is-wet" : undefined}><span className="num">{weather.daily.precipitation_probability_max[0] ?? 0}</span>%</dd></div>
+                  <div><dt>바람</dt><dd><span className="num">{Math.round(weather.current.wind_speed_10m)}</span><small>km/h</small></dd></div>
+                  <div><dt>습도</dt><dd><span className="num">{weather.current.relative_humidity_2m}</span>%</dd></div>
+                  <div><dt>자외선</dt><dd><span className="num">{Math.round(weather.daily.uv_index_max[0] ?? 0)}</span></dd></div>
+                </dl>
+                <p className={errorText ? "as-of is-cached" : "as-of"}><Clock3 size={13} aria-hidden="true" /> {errorText ? "마지막 확인" : "기상 기준"} {formatWeatherTimestamp(weather.current.time)} · 최저 {Math.round(weather.daily.temperature_2m_min[0])}° 최고 {Math.round(weather.daily.temperature_2m_max[0])}°</p>
               </>
             ) : (
-              <div className="hero-empty"><p>기상 정보를 연결하지 못했어요.</p><button type="button" onClick={() => void loadWeather(city)}>날씨 다시 불러오기</button></div>
+              <div className="weather-empty"><p>날씨를 불러오지 못했어요.</p><p className="weather-empty-sub">아래 코디는 날씨 없이 선선한 날(20°) 기준으로 골랐어요.</p><button type="button" className="btn btn-primary" onClick={() => void loadWeather(city)}><RefreshCw size={16} aria-hidden="true" /> 날씨 다시 불러오기</button></div>
             )}
-          </div>
-          {weather && <dl className="weather-facts">
-            <div><dt>체감</dt><dd>{Math.round(weather.current.apparent_temperature)}°</dd></div>
-            <div><dt>강수</dt><dd>{weather.daily.precipitation_probability_max[0] ?? 0}%</dd></div>
-            <div><dt>바람</dt><dd>{Math.round(weather.current.wind_speed_10m)}<small>km/h</small></dd></div>
-            <div><dt>습도</dt><dd>{weather.current.relative_humidity_2m}%</dd></div>
-            <div><dt>UV</dt><dd>{Math.round(weather.daily.uv_index_max[0] ?? 0)}</dd></div>
-          </dl>}
-        </section>
+          </section>
 
-        {weather && <section className="temperature-strip" aria-label={`오늘 시간대별 온도. 최저 ${Math.round(weather.daily.temperature_2m_min[0])}도, 최고 ${Math.round(weather.daily.temperature_2m_max[0])}도`}>
-          <div className="strip-label"><Thermometer size={17} /><span>오늘의 온도 흐름</span><strong>{Math.round(weather.daily.temperature_2m_min[0])}° <i /> {Math.round(weather.daily.temperature_2m_max[0])}°</strong></div>
-          {hourlyTimeline.length > 1 ? <><div className="temperature-line" aria-hidden="true"><svg viewBox="0 0 100 44" preserveAspectRatio="none"><polyline points={timelinePoints} /></svg>{hourlyTimeline.map((item, index) => <span key={item.hour} className="temp-dot" style={{ left: `${hourlyTimeline.length === 1 ? 50 : 6 + (88 * index) / (hourlyTimeline.length - 1)}%`, top: `${39 - ((item.temperature - timelineMin) / timelineRange) * 28}px` }} />)}</div><div className="time-legend">{hourlyTimeline.map((item) => <span key={item.hour}><b>{item.hour}</b><strong>{item.temperature}°</strong><small>{item.precipitation >= 40 ? `비 ${item.precipitation}%` : "강수 낮음"}</small></span>)}</div></> : <div className="timeline-empty">시간대별 흐름을 준비하고 있어요.</div>}
-        </section>}
-
-        {departureAdvice && <section className={`departure-cue is-${departureAdvice.tone}`} aria-label="외출 시점 제안"><Clock3 size={20} strokeWidth={1.7} /><div><span>Departure cue</span><strong>{departureAdvice.title}</strong><p>{departureAdvice.detail}</p></div></section>}
-
-        <section className="decision-intro" aria-label="오늘의 준비물">
-          <div className="decision-copy"><span className="eyebrow">Dressing rationale</span><h1>날씨를 읽고,<br />한 벌을 결정하세요.</h1><p>{weather ? reasonFor(weather) : "날씨를 불러오면 오늘의 가장 실용적인 한 벌을 정리해 드릴게요."}</p></div>
-          {weather && <div className="preparedness"><PreparednessIcon size={23} strokeWidth={1.5} /><div><span>오늘의 준비</span><strong>{getPreparedness(weather).label}</strong><small>{getPreparedness(weather).detail}</small></div></div>}
-        </section>
-
-        <section className="filter-deck" aria-label="코디 조건 선택">
-          <div className="filter-group"><span>스타일</span><div role="group" aria-label="스타일 선택">{(Object.keys(STYLE_LABELS) as StyleId[]).map((id) => <button key={id} type="button" aria-pressed={style === id} className={style === id ? "filter-pill is-active" : "filter-pill"} onClick={() => setStyle(id)}>{STYLE_LABELS[id]}</button>)}</div></div>
-          <div className="filter-group tone-group"><span>선호 톤</span><div>{([ ["all", "전체"], ["cool", "쿨톤"], ["warm", "웜톤"] ] as [ToneId, string][]).map(([id, label]) => <button key={id} type="button" aria-pressed={tone === id} className={tone === id ? "tone-button is-active" : "tone-button"} onClick={() => setTone(id)}>{label}</button>)}</div></div>
-          <div className="filter-group comfort-group"><span><SlidersHorizontal size={13} /> 체감</span><div>{([ ["neutral", "보통"], ["warmer", "추위 탐"], ["cooler", "더위 탐"] ] as [ComfortId, string][]).map(([id, label]) => <button key={id} type="button" aria-pressed={comfort === id} className={comfort === id ? "comfort-button is-active" : "comfort-button"} onClick={() => setComfort(id)}>{label}</button>)}</div></div>
-          <div className="filter-group occasion-group"><span>일정</span><div>{([ ["any", "상관없음"], ["work", "출근"], ["weekend", "주말"], ["evening", "저녁" ] ] as [OccasionId, string][]).map(([id, label]) => <button key={id} type="button" aria-pressed={occasion === id} className={occasion === id ? "occasion-button is-active" : "occasion-button"} onClick={() => setOccasion(id)}>{label}</button>)}</div></div>
-        </section>
-
-        <section className="outfit-spread" aria-labelledby="outfit-heading">
-          <div className={shouldShowOutfitImage ? "outfit-visual has-look-image" : "outfit-visual"}>
-            {shouldShowOutfitImage ? (
-              <img src={outfitImage?.src} alt={outfitImage?.alt} loading="lazy" onError={() => setOutfitImageFailed(true)} />
-            ) : (
-              <>
+          <section className="panel outfit" aria-labelledby="outfit-heading">
+            <div className="style-tabs" role="group" aria-label="스타일">
+              {(Object.keys(STYLE_LABELS) as StyleId[]).map((id) => <button key={id} type="button" aria-pressed={style === id} onClick={() => setStyle(id)}>{STYLE_LABELS[id]}</button>)}
+            </div>
+            <div className="outfit-body">
+              <div className="mat">
                 {/* 코디 문구에 맞는 옷 모양에 실제 색을 칠해 보여준다 — 글자만으로는 느낌이 오지 않는다는 피드백에 대한 응답. */}
                 <OutfitSilhouette items={outfit.items} />
-                <ul className="outfit-palette" aria-label="이 코디의 색 구성">
-                  {baseOutfit.palette.map((color) => (
-                    <li key={color} style={{ background: color }} title={color} />
-                  ))}
+                <ul className="swatches" aria-label="이 코디의 색 구성">
+                  {baseOutfit.palette.map((color) => <li key={color} style={{ background: color }} title={color} />)}
                 </ul>
-              </>
-            )}
-            <div className="visual-caption"><span>LOOK / 01</span><span>{outfit.tone === "cool" ? "COOL TONE" : "WARM TONE"}</span></div>
-          </div>
-          <article className="outfit-card">
-            <div className="outfit-title-row"><div><p className="eyebrow">Today’s outfit</p><h2 id="outfit-heading">{outfit.name}</h2></div><button type="button" className={isSaved ? "round-action is-active" : "round-action"} onClick={toggleSaved} aria-pressed={isSaved} aria-label={isSaved ? "저장한 룩에서 빼기" : "이 룩 저장하기"}><Bookmark size={18} fill={isSaved ? "currentColor" : "none"} /></button></div>
-            <p className="outfit-note">{outfit.note}</p>
-            <p className="outfit-point"><span>POINT</span>{baseOutfit.point}</p>
-            <section className="fit-reasons" aria-label="이 룩이 맞는 이유">
-              <div className="fit-reasons-head"><span>FIT CHECK</span><strong>이 룩이 맞는 이유</strong></div>
-              <div className="signal-list">{fitSignals.map((signal) => <div key={signal.label} className="signal-item"><span>{signal.label}</span><strong>{signal.value}</strong><small>{signal.detail}</small></div>)}</div>
-            </section>
-            <dl className="outfit-pieces">
-              {outfit.outer && <div><dt>아우터</dt><dd>{outfit.outer}{missing.includes(outfit.outer) && <small>옷장에 없음</small>}</dd><button type="button" onClick={() => toggleMissing(outfit.outer!)}>{missing.includes(outfit.outer) ? "있음으로" : "없음"}</button></div>}
-              <div><dt>상의</dt><dd>{outfit.top}{missing.includes(outfit.top) && <small>옷장에 없음</small>}</dd><button type="button" onClick={() => toggleMissing(outfit.top)}>{missing.includes(outfit.top) ? "있음으로" : "없음"}</button></div>
-              <div><dt>하의</dt><dd>{outfit.bottom}{missing.includes(outfit.bottom) && <small>옷장에 없음</small>}</dd><button type="button" onClick={() => toggleMissing(outfit.bottom)}>{missing.includes(outfit.bottom) ? "있음으로" : "없음"}</button></div>
-              <div><dt>신발</dt><dd>{outfit.shoes}{missing.includes(outfit.shoes) && <small>옷장에 없음</small>}</dd><button type="button" onClick={() => toggleMissing(outfit.shoes)}>{missing.includes(outfit.shoes) ? "있음으로" : "없음"}</button></div>
-              <div><dt>포인트</dt><dd>{outfit.accessory}{missing.includes(outfit.accessory) && <small>옷장에 없음</small>}</dd><button type="button" onClick={() => toggleMissing(outfit.accessory)}>{missing.includes(outfit.accessory) ? "있음으로" : "없음"}</button></div>
-            </dl>
-            {wardrobeAlternatives.length > 0 && <section className="wardrobe-swaps" aria-label="결품 대체 제안"><div><span>WARDROBE SWAP</span><strong>없는 아이템은 이렇게 바꿔보세요.</strong></div><ul>{wardrobeAlternatives.map((alternative) => <li key={alternative.item}><span>{alternative.item}</span><strong>{alternative.replacement}</strong><small>{alternative.detail}</small></li>)}</ul></section>}
-            <div className="outfit-actions"><button type="button" className={isWorn ? "primary-action is-done" : "primary-action"} onClick={toggleWorn}>{isWorn ? <Check size={17} /> : <Footprints size={17} />}{isWorn ? "오늘 착용 기록됨" : "오늘 입은 룩으로 기록"}</button><button type="button" className="text-action" onClick={() => void shareOutfit()}><Share2 size={16} /> 공유</button></div>
-            {checklist.length > 0 && <section className="leave-checklist" aria-label="나가기 전 체크리스트"><div><span>LEAVING IN 30 SECONDS</span><strong>나가기 전</strong></div><div className="check-steps">{checklist.map((step) => { const StepIcon = step.icon; const checked = checkedSteps.includes(step.id); return <button key={step.id} type="button" aria-pressed={checked} className={checked ? "check-step is-done" : "check-step"} onClick={() => setCheckedSteps((items) => checked ? items.filter((item) => item !== step.id) : [...items, step.id])}><StepIcon size={16} /><span><b>{step.label}</b><small>{step.detail}</small></span>{checked ? <CircleCheck size={17} /> : <span className="step-marker" />}</button>; })}</div></section>}
-          </article>
-          <aside className="alternate-note"><span className="eyebrow">When your wardrobe differs</span><p><strong>{outfit.alternate}</strong>{josa(outfit.alternate, "으로")} 바꿔도 오늘의 온도 균형은 유지돼요.</p><span className="alternate-rule">{occasionLine(occasion)}</span></aside>
-        </section>
-
-        <section className="lower-grid">
-          <article className="tomorrow-card">
-            <div className="card-topline"><span className="eyebrow">Tomorrow, at a glance</span><CalendarDays size={18} /></div>
-            {weather ? <><h2>{weather.daily.time[1] ? `${dayName(weather.daily.time[1])}도 미리 준비하세요.` : "내일 예보를 준비 중이에요."}</h2><p>{weather.daily.time[1] ? `${Math.round(weather.daily.temperature_2m_min[1])}° / ${Math.round(weather.daily.temperature_2m_max[1])}° · 강수 ${weather.daily.precipitation_probability_max[1] ?? 0}%` : "내일의 온도 흐름을 곧 확인할 수 있어요."}</p><div className="tomorrow-rule">{(weather.daily.precipitation_probability_max[1] ?? 0) >= 40 ? "비가 예보되어 있어요. 오늘 밤 방수 신발을 꺼내두세요." : "온도 변화가 크지 않아요. 오늘의 베이스 룩을 그대로 활용할 수 있어요."}</div>{weather.daily.time[1] && <button type="button" className={isTomorrowPrepared ? "tomorrow-action is-done" : "tomorrow-action"} onClick={toggleTomorrowPrepared} aria-pressed={isTomorrowPrepared}>{isTomorrowPrepared ? <Check size={15} /> : <CalendarDays size={15} />}{isTomorrowPrepared ? "내일 준비 완료" : "내일 코디 미리 준비"}</button>}</> : <p>날씨 정보를 불러오면 내일의 준비물도 함께 정리해 드려요.</p>}
-          </article>
-          <article className="week-card">
-            <div className="card-topline"><span className="eyebrow">{FORECAST_DAYS}-day fabric forecast</span><CloudSun size={17} aria-hidden="true" /></div>
-            <div className="week-content"><img src={`${ASSET_BASE}weather-fit-weather-moods.webp`} alt="맑음과 비, 선선한 날의 옷차림 분위기" />
-              <div className="week-list">{weather ? weather.daily.time.slice(0, FORECAST_DAYS).map((date, index) => <div key={date} className="week-day"><span>{index === 0 ? "오늘" : dayName(date, true)}</span><i className={weather.daily.precipitation_probability_max[index] >= 50 ? "weather-dot rain" : "weather-dot"} /><strong>{Math.round(weather.daily.temperature_2m_max[index])}°</strong><small>{weatherLabel(weather.daily.weather_code[index])}</small></div>) : <p>예보를 준비하고 있어요.</p>}</div>
+                <p className="mat-tags"><span>{BAND_LABELS[weatherBand]}</span><span>{outfit.tone === "cool" ? "쿨톤" : "웜톤"}</span>{rainRisk && <span className="is-rain">비 대비</span>}</p>
+              </div>
+              <div className="outfit-info">
+                <div className="outfit-title">
+                  <h2 id="outfit-heading">{outfit.name}</h2>
+                  <button type="button" className={isSaved ? "icon-button is-on" : "icon-button"} onClick={toggleSaved} aria-pressed={isSaved} aria-label={isSaved ? "저장한 룩에서 빼기" : "이 룩 저장하기"} title={isSaved ? "저장됨" : "저장"}><Bookmark size={19} fill={isSaved ? "currentColor" : "none"} /></button>
+                </div>
+                <p className="outfit-note">{outfit.note}</p>
+                <p className="outfit-point"><b>포인트</b> {baseOutfit.point}</p>
+                <ul className="pieces" aria-label="코디 구성">
+                  {piecesList.map((piece) => {
+                    const isMissing = missing.includes(piece.value);
+                    return (
+                      <li key={piece.field} className={isMissing ? "is-missing" : undefined}>
+                        <span className="piece-icon"><ItemIcon field={piece.field} text={piece.value} /></span>
+                        <span className="piece-text"><small>{piece.label}</small><strong>{piece.value}</strong>{isMissing && <em>옷장에 없음</em>}</span>
+                        <button type="button" className="piece-toggle" aria-pressed={isMissing} onClick={() => toggleMissing(piece.value)} aria-label={isMissing ? `${piece.value} 있음으로 되돌리기` : `${piece.value} 옷장에 없음으로 표시`}>{isMissing ? "있어요" : "없어요"}</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {wardrobeAlternatives.length > 0 && <section className="swaps" aria-labelledby="swaps-heading"><h3 id="swaps-heading">없는 아이템은 이렇게 바꿔 보세요</h3><ul>{wardrobeAlternatives.map((alternative) => <li key={alternative.item}><span>{alternative.item} 대신</span><strong>{alternative.replacement}</strong><small>{alternative.detail}</small></li>)}</ul></section>}
+                <div className="outfit-actions">
+                  <button type="button" className={isWorn ? "btn btn-primary is-done" : "btn btn-primary"} onClick={toggleWorn} aria-pressed={isWorn}>{isWorn ? <Check size={17} aria-hidden="true" /> : <Footprints size={17} aria-hidden="true" />}{isWorn ? "오늘 입었어요" : "오늘 이걸로 입기"}</button>
+                  <button type="button" className="btn btn-quiet" onClick={() => void shareOutfit()}><Share2 size={16} aria-hidden="true" /> 공유</button>
+                </div>
+              </div>
             </div>
-          </article>
-        </section>
+            <div className="conditions" aria-label="코디 조건">
+              {segmented<ToneId>("tone", "선호 톤", [["all", "전체"], ["cool", "쿨톤"], ["warm", "웜톤"]], tone, setTone)}
+              {segmented<ComfortId>("comfort", "체감", [["neutral", "보통"], ["warmer", "추위 탐"], ["cooler", "더위 탐"]], comfort, setComfort)}
+              {segmented<OccasionId>("occasion", "일정", [["any", "상관없음"], ["work", "출근"], ["weekend", "주말"], ["evening", "저녁"]], occasion, setOccasion)}
+            </div>
+            {fitSignals.length > 0 && <section className="reasons" aria-labelledby="reasons-heading"><h3 id="reasons-heading">이 코디인 이유</h3><dl>{fitSignals.map((signal) => <div key={signal.label}><dt>{signal.label}</dt><dd><strong>{signal.value}</strong><small>{signal.detail}</small></dd></div>)}</dl></section>}
+            <p className="alternate"><Shirt size={17} aria-hidden="true" /><span><strong>{outfit.alternate}</strong>{josa(outfit.alternate, "으로")} 바꿔도 오늘의 온도 균형은 유지돼요. {occasionLine(occasion)}</span></p>
+          </section>
 
-        <section className="week-prep" aria-label="이번 주 옷장 준비">
-          <div><span className="eyebrow">Wardrobe ahead</span><h2>이번 주, 미리 꺼내둘 것.</h2></div>
-          <ul>{weekPrep.map((item) => <li key={item.id}><strong>{item.label}</strong><small>{item.detail}</small></li>)}</ul>
-        </section>
+          {weather && <section className="panel leave" aria-labelledby="leave-heading">
+            <h2 id="leave-heading" className="panel-heading">나가기 전</h2>
+            {departureAdvice && <div className={`departure is-${departureAdvice.tone}`}><Clock3 size={20} aria-hidden="true" /><p><strong>{departureAdvice.title}</strong>{departureAdvice.detail}</p></div>}
+            <ul className="checklist">{checklist.map((step) => { const StepIcon = step.icon; const checked = checkedSteps.includes(step.id); return <li key={step.id}><button type="button" aria-pressed={checked} className="check" onClick={() => setCheckedSteps((items) => checked ? items.filter((item) => item !== step.id) : [...items, step.id])}><span className="check-box" aria-hidden="true">{checked && <Check size={14} strokeWidth={3} />}</span><StepIcon size={18} aria-hidden="true" className="check-icon" /><span className="check-text"><b>{step.label}</b><small>{step.detail}</small></span></button></li>; })}</ul>
+          </section>}
 
-        <section className="saved-rail" aria-label="나의 Weather Fit 기록">
-          <div><span className="eyebrow">Your small archive</span><h2>오늘의 선택을<br />내일의 기준으로.</h2></div>
-          <div className="archive-stat"><Bookmark size={20} /><strong>{saved.length}</strong><span>저장한 룩</span></div>
-          <div className="archive-stat"><Footprints size={20} /><strong>{worn.length}</strong><span>착용 기록</span></div>
-          <div className="archive-detail"><Droplets size={18} /><p>날씨와 함께 남긴 기록은 다음 추천에서 가장 실용적인 출발점이 됩니다.</p><small className="archive-privacy">기록은 이 브라우저에만 보관되며, 필요할 때 파일로 옮길 수 있어요.</small><button type="button" className="archive-export" onClick={exportArchive}><Download size={14} /> 내 기록 내려받기</button><label className="archive-import"><Upload size={14} /> 내 기록 불러오기<input type="file" accept="application/json,.json" onChange={(event) => void importArchive(event)} /></label><button type="button" className="archive-reset" onClick={clearLocalRecords}>이 기기 기록 초기화</button></div>
-        </section>
+          {weather && <section className="panel hours" aria-labelledby="hours-heading">
+            <h2 id="hours-heading" className="panel-heading">시간대별 <span>{Math.round(weather.daily.temperature_2m_min[0])}° ~ {Math.round(weather.daily.temperature_2m_max[0])}°</span></h2>
+            {hourlyTimeline.length > 0 ? <ol className="hour-list">{hourlyTimeline.map((item) => <li key={item.hour}><span className="hour-time">{item.hour}</span><span className="hour-track" aria-hidden="true"><span style={{ bottom: `${((item.temperature - timelineMin) / timelineRange) * 70}%` }} /></span><span className="hour-temp num">{item.temperature}°</span><span className={item.precipitation >= 40 ? "hour-rain is-wet" : "hour-rain"}><span className="hour-rain-bar" aria-hidden="true"><span style={{ width: `${item.precipitation}%` }} /></span>비 {item.precipitation}%</span></li>)}</ol> : <p className="muted">오늘 남은 시간대 예보가 없어요.</p>}
+          </section>}
+        </div>
 
-        {archiveItems.length > 0 && <section className="history-ledger" aria-label="최근 코디 기록"><div className="history-ledger-title"><span className="eyebrow">Recent dressing log</span><h2>최근 남긴 선택</h2></div><ul>{archiveItems.slice(0, 3).map((item) => <li key={item.id}><div><strong>{item.name}</strong><span>{item.cityName}{item.temperature !== undefined ? ` · 체감 ${item.temperature}°` : ""}{item.condition ? ` · ${item.condition}` : ""}</span></div><div className="history-meta"><span>{item.isWorn ? "착용" : "저장"}{item.isWorn && item.isSaved ? " · 저장" : ""}</span><small>{formatArchiveDate(item.recordedAt)}</small><button type="button" onClick={() => removeArchiveItem(item.id)} aria-label={`${item.name} 기록 지우기`}>기록 지우기</button></div></li>)}</ul></section>}
+        <div className="wf-lower">
+          <section className="panel tomorrow" aria-labelledby="tomorrow-heading">
+            <h2 id="tomorrow-heading" className="panel-heading"><CalendarDays size={18} aria-hidden="true" /> 내일{weather?.daily.time[1] ? ` · ${dayName(weather.daily.time[1])}` : ""}</h2>
+            {weather && weather.daily.time[1] ? <>
+              <p className="tomorrow-temp"><span className="num">{Math.round(weather.daily.temperature_2m_min[1])}°</span><span className="tomorrow-sep" aria-hidden="true" /><span className="num">{Math.round(weather.daily.temperature_2m_max[1])}°</span><span className="tomorrow-meta">{weatherLabel(weather.daily.weather_code[1])} · 강수 {weather.daily.precipitation_probability_max[1] ?? 0}%</span></p>
+              <p className="tomorrow-rule">{(weather.daily.precipitation_probability_max[1] ?? 0) >= 40 ? "비가 예보되어 있어요. 오늘 밤 방수 신발을 꺼내 두세요." : "온도 변화가 크지 않아요. 오늘의 코디를 그대로 활용할 수 있어요."}</p>
+              <button type="button" className={isTomorrowPrepared ? "btn btn-quiet is-done" : "btn btn-quiet"} onClick={toggleTomorrowPrepared} aria-pressed={isTomorrowPrepared}>{isTomorrowPrepared ? <Check size={16} aria-hidden="true" /> : <CalendarDays size={16} aria-hidden="true" />}{isTomorrowPrepared ? "내일 준비 끝" : "내일 코디 미리 준비"}</button>
+            </> : <p className="muted">날씨를 불러오면 내일 준비물도 함께 정리해 드려요.</p>}
+          </section>
+
+          <section className="panel week" aria-labelledby="week-heading">
+            <h2 id="week-heading" className="panel-heading">{FORECAST_DAYS}일 예보</h2>
+            {weather ? <ol className="week-list">{weekDays.map((date, index) => { const DayIcon = weatherIcon(weather.daily.weather_code[index]); const lo = Math.round(weather.daily.temperature_2m_min[index]); const hi = Math.round(weather.daily.temperature_2m_max[index]); const rain = weather.daily.precipitation_probability_max[index] ?? 0; return <li key={date}><span className="week-day">{index === 0 ? "오늘" : dayName(date, true)}</span><DayIcon size={18} aria-hidden="true" className="week-icon" /><span className="week-label">{weatherLabel(weather.daily.weather_code[index])}</span><span className={rain >= 50 ? "week-rain is-wet" : "week-rain"}>{rain}%</span><span className="week-lo num">{lo}°</span><span className="week-bar" aria-hidden="true"><span style={{ left: `${((weather.daily.temperature_2m_min[index] - weekLow) / weekSpan) * 100}%`, right: `${100 - ((weather.daily.temperature_2m_max[index] - weekLow) / weekSpan) * 100}%` }} /></span><span className="week-hi num">{hi}°</span></li>; })}</ol> : <p className="muted">예보를 불러오고 있어요.</p>}
+          </section>
+
+          <section className="panel prep" aria-labelledby="prep-heading">
+            <h2 id="prep-heading" className="panel-heading">이번 주 미리 꺼내 둘 것</h2>
+            {weekPrep.length ? <ul className="prep-list">{weekPrep.map((item) => <li key={item.id}><strong>{item.label}</strong><small>{item.detail}</small></li>)}</ul> : <p className="muted">날씨를 불러오면 이번 주 준비물을 정리해 드려요.</p>}
+          </section>
+        </div>
+
+        <section className="panel records" aria-labelledby="records-heading">
+          <div className="records-head">
+            <h2 id="records-heading" className="panel-heading">내 기록</h2>
+            <p className="records-counts"><span><b className="num">{saved.length}</b> 저장한 룩</span><span><b className="num">{worn.length}</b> 입은 날</span></p>
+          </div>
+          {archiveItems.length > 0 ? <ul className="record-list">{archiveItems.slice(0, 3).map((item) => <li key={item.id}><div><strong>{item.name}</strong><span>{item.cityName}{item.temperature !== undefined ? ` · 체감 ${item.temperature}°` : ""}{item.condition ? ` · ${item.condition}` : ""}</span></div><span className="record-tag">{item.isWorn ? "입음" : "저장"}{item.isWorn && item.isSaved ? " · 저장" : ""}</span><small>{formatArchiveDate(item.recordedAt)}</small><button type="button" className="icon-button is-plain" onClick={() => removeArchiveItem(item.id)} aria-label={`${item.name} 기록 지우기`} title="기록 지우기"><X size={17} /></button></li>)}</ul> : <p className="muted records-empty">코디를 저장하거나 “오늘 이걸로 입기”를 누르면 여기에 날씨와 함께 남아요.</p>}
+          <p className="records-privacy">기록은 이 브라우저에만 저장돼요. 기기를 옮길 때는 파일로 내려받아 불러오세요.</p>
+          <div className="records-actions">
+            <button type="button" className="btn btn-quiet" onClick={exportArchive}><Download size={16} aria-hidden="true" /> 내 기록 내려받기</button>
+            <label className="btn btn-quiet"><Upload size={16} aria-hidden="true" /> 내 기록 불러오기<input className="sr-only" type="file" accept="application/json,.json" onChange={(event) => void importArchive(event)} /></label>
+            <button type="button" className="btn btn-danger" onClick={clearLocalRecords}><Trash2 size={16} aria-hidden="true" /> 이 기기 기록 초기화</button>
+          </div>
+        </section>
       </main>
 
-      <footer className="app-footer"><span>WEATHER FIT / DAILY DRESSING INDEX</span><span>{/* Open-Meteo 데이터는 CC BY 4.0 — 데이터를 보여주는 곳 가까이에 출처 링크를 둬야 한다. */}<a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a></span></footer>
+      {/* Open-Meteo 데이터는 CC BY 4.0 — 데이터를 보여주는 곳 가까이에 출처 링크를 둬야 한다. */}
+      <footer className="wf-footer"><span>Weather Fit · 날씨를 한 벌로</span><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a></footer>
     </div>
   );
 }
