@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { weatherFromUnknown } from "./weatherSnapshot";
+import { trimDailyToToday, weatherFromUnknown } from "./weatherSnapshot";
 
 function sample() {
   return {
@@ -51,5 +51,43 @@ describe("weatherFromUnknown — 저장 스냅샷 최소 형태 검증", () => {
     expect(weatherFromUnknown({ ...data, current: { ...data.current, apparent_temperature: "23" } })).toBeNull();
     expect(weatherFromUnknown({ ...data, current: { ...data.current, time: undefined } })).toBeNull();
     expect(weatherFromUnknown({ ...data, hourly: null })).toBeNull();
+  });
+});
+
+describe("시간별 체감 기온(선택 필드)", () => {
+  it("배열이면 그대로, 모양이 틀리면 그 필드만 버린다", () => {
+    const data = sample();
+    const withFeels = { ...data, hourly: { ...data.hourly, apparent_temperature: [16.5] } };
+    expect(weatherFromUnknown(withFeels)?.hourly.apparent_temperature).toEqual([16.5]);
+    const broken = weatherFromUnknown({ ...data, hourly: { ...data.hourly, apparent_temperature: 16.5 } });
+    expect(broken).not.toBeNull();
+    expect(broken?.hourly.apparent_temperature).toBeUndefined();
+  });
+});
+
+describe("trimDailyToToday — past_days=1로 받은 일별 배열을 오늘부터", () => {
+  it("어제 칸을 잘라 daily[0]이 오늘이 되고, 시간별은 어제 몫을 남긴다", () => {
+    const base = sample();
+    const withYesterday = {
+      ...base,
+      daily: {
+        time: ["2026-09-29", ...base.daily.time],
+        weather_code: [3, ...base.daily.weather_code],
+        temperature_2m_max: [21, ...base.daily.temperature_2m_max],
+        temperature_2m_min: [15, ...base.daily.temperature_2m_min],
+        precipitation_probability_max: [0, ...base.daily.precipitation_probability_max],
+        precipitation_sum: [0, ...base.daily.precipitation_sum],
+        uv_index_max: [4, ...base.daily.uv_index_max],
+      },
+      hourly: { time: ["2026-09-29T14:00", "2026-09-30T14:00"], temperature_2m: [20, 22], precipitation_probability: [0, 10] },
+    };
+    const trimmed = trimDailyToToday(withYesterday);
+    expect(trimmed.daily).toEqual(base.daily);
+    expect(trimmed.hourly.time).toHaveLength(2);
+  });
+
+  it("이미 오늘부터 시작하면(예전 스냅샷) 그대로 둔다", () => {
+    const data = sample();
+    expect(trimDailyToToday(data)).toBe(data);
   });
 });
