@@ -79,7 +79,7 @@ pnpm dev
 
 ```bash
 pnpm check   # 타입 검사
-pnpm test    # Vitest 117개
+pnpm test    # Vitest 71개
 pnpm build   # 프로덕션 정적 번들
 ```
 
