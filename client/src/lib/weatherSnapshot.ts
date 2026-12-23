@@ -31,6 +31,9 @@ export type WeatherData = {
     /** 시간별 체감 기온. 이 필드를 받기 전에 저장된 스냅샷에는 없다. */
     apparent_temperature?: number[];
     precipitation_probability: number[];
+    /** 시간별 날씨 코드·자외선. 외출 계획(눈인지 비인지, 햇볕 강한 때)에 쓴다. 이전 스냅샷에는 없다. */
+    weather_code?: number[];
+    uv_index?: number[];
   };
 };
 
@@ -56,10 +59,43 @@ export function weatherFromUnknown(value: unknown): WeatherData | null {
   if (daily.precipitation_sum !== undefined && !Array.isArray(daily.precipitation_sum)) {
     snapshot = { ...snapshot, daily: { ...snapshot.daily, precipitation_sum: undefined } };
   }
-  if (hourly.apparent_temperature !== undefined && !Array.isArray(hourly.apparent_temperature)) {
-    snapshot = { ...snapshot, hourly: { ...snapshot.hourly, apparent_temperature: undefined } };
+  for (const key of ["apparent_temperature", "weather_code", "uv_index"] as const) {
+    if (hourly[key] !== undefined && !Array.isArray(hourly[key])) {
+      snapshot = { ...snapshot, hourly: { ...snapshot.hourly, [key]: undefined } };
+    }
   }
   return snapshot;
+}
+
+/** 기기의 지금 시각을 Open-Meteo와 같은 모양("2026-12-23T15:20")으로. */
+export function clockNow(date = new Date()): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+/**
+ * 저장해 둔 예보를 지금 시각에 맞춰 읽는다.
+ *
+ * 아침 8시에 받아 둔 예보를 지하철에서(연결 없이) 저녁 6시에 열면, 그대로 쓸 때는 "지금"이 아침 8시가 된다.
+ * 예보에는 저녁 6시 값도 들어 있으므로 그 칸을 지금으로 삼고, 일별 배열도 오늘부터로 자른다.
+ * 45분이 안 지났으면 받은 관측값이 더 정확하니 그대로 두고, 예보가 끝난 뒤라면 쓸 값이 없으므로 null이다.
+ */
+export function rebaseToClock(data: WeatherData, clock: string): WeatherData | null {
+  const lag = Date.parse(`${clock}:00Z`) - Date.parse(`${data.current.time.slice(0, 16)}:00Z`);
+  if (!(lag >= 45 * 60 * 1000)) return data;
+  const index = data.hourly.time.indexOf(`${clock.slice(0, 13)}:00`);
+  const temperature = data.hourly.temperature_2m[index];
+  if (index < 0 || typeof temperature !== "number") return null;
+  return trimDailyToToday({
+    ...data,
+    current: {
+      ...data.current,
+      time: clock,
+      temperature_2m: temperature,
+      apparent_temperature: data.hourly.apparent_temperature?.[index] ?? temperature,
+      weather_code: data.hourly.weather_code?.[index] ?? data.current.weather_code,
+    },
+  });
 }
 
 const DAILY_KEYS = [...DAILY_ARRAYS, "precipitation_sum"] as const;

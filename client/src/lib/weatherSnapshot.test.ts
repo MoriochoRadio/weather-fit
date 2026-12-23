@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trimDailyToToday, weatherFromUnknown } from "./weatherSnapshot";
+import { type WeatherData, rebaseToClock, trimDailyToToday, weatherFromUnknown } from "./weatherSnapshot";
 
 function sample() {
   return {
@@ -51,6 +51,43 @@ describe("weatherFromUnknown — 저장 스냅샷 최소 형태 검증", () => {
     expect(weatherFromUnknown({ ...data, current: { ...data.current, apparent_temperature: "23" } })).toBeNull();
     expect(weatherFromUnknown({ ...data, current: { ...data.current, time: undefined } })).toBeNull();
     expect(weatherFromUnknown({ ...data, hourly: null })).toBeNull();
+  });
+});
+
+describe("rebaseToClock — 받아 둔 예보를 지금 시각으로 읽기", () => {
+  const data = (): WeatherData => ({
+    current: { temperature_2m: 1, apparent_temperature: -3, relative_humidity_2m: 60, weather_code: 0, wind_speed_10m: 5, time: "2026-12-23T08:15" },
+    daily: { time: ["2026-12-23", "2026-12-24"], weather_code: [0, 3], temperature_2m_max: [8, 5], temperature_2m_min: [1, -2], precipitation_probability_max: [0, 10], uv_index_max: [2, 2] },
+    hourly: { time: ["2026-12-23T08:00", "2026-12-23T18:00", "2026-12-24T07:00"], temperature_2m: [1, 6, -1], apparent_temperature: [-3, 4, -5], precipitation_probability: [0, 0, 0], weather_code: [0, 3, 71] },
+  });
+
+  it("45분이 안 지났으면 그대로 둔다", () => {
+    const fresh = data();
+    expect(rebaseToClock(fresh, "2026-12-23T08:50")).toBe(fresh);
+  });
+
+  it("오래됐으면 그 시각의 예보를 지금으로 삼는다", () => {
+    expect(rebaseToClock(data(), "2026-12-23T18:20")?.current).toMatchObject({ time: "2026-12-23T18:20", temperature_2m: 6, apparent_temperature: 4, weather_code: 3 });
+  });
+
+  it("날짜가 바뀌었으면 일별 배열도 오늘부터", () => {
+    const next = rebaseToClock(data(), "2026-12-24T07:30");
+    expect(next?.daily.time).toEqual(["2026-12-24"]);
+    expect(next?.daily.temperature_2m_max).toEqual([5]);
+  });
+
+  it("예보가 끝난 뒤면 쓰지 않는다", () => {
+    expect(rebaseToClock(data(), "2027-01-10T09:00")).toBeNull();
+  });
+});
+
+describe("시간별 날씨 코드·자외선(선택 필드)", () => {
+  it("없어도 되고, 모양이 틀리면 그 필드만 버린다", () => {
+    const data = sample();
+    expect(weatherFromUnknown(data)?.hourly.uv_index).toBeUndefined();
+    const result = weatherFromUnknown({ ...data, hourly: { ...data.hourly, weather_code: "71", uv_index: [1] } });
+    expect(result?.hourly.weather_code).toBeUndefined();
+    expect(result?.hourly.uv_index).toEqual([1]);
   });
 });
 
