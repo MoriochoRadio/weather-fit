@@ -7,10 +7,8 @@ const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const APP_SHELL = [
   "./",
   "./manifest.webmanifest",
+  "./assets/weather-fit-mark.png",
   "./assets/weather-fit-logo.webp",
-  "./assets/weather-fit-hero.webp",
-  "./assets/weather-fit-closet.webp",
-  "./assets/weather-fit-weather-moods.webp",
 ];
 
 self.addEventListener("install", (event) => {
