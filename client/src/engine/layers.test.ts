@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OUTFITS } from "../data/outfits";
 import type { WeatherData } from "../lib/weatherSnapshot";
 import type { TempBand } from "../types";
-import { BAND_FLOOR, BAND_LAYER, hourLabel, nextBandShift, todayHours, yesterdayDelta, type HourPoint } from "./layers";
+import { BAND_FLOOR, BAND_LAYER, hourLabel, todayHours, yesterdayDelta } from "./layers";
 import { BAND_ORDER, tempBand } from "./recommend";
 
 function outerShare(band: TempBand) {
@@ -34,34 +34,6 @@ describe("BAND_LAYER — 띠 이름이 코디 데이터와 맞는다", () => {
     expect(outerShare("warm")).toBeLessThan(0.2);
     expect(outerShare("hot")).toBeLessThan(0.2);
     expect(BAND_LAYER.mild).toContain("선택");
-  });
-});
-
-function point(hour: number, feels: number, temp = feels + 1, rain = 0): HourPoint {
-  return { hour, feels, temp, rain };
-}
-
-describe("nextBandShift — 오늘 안에서 기온대가 바뀌는 첫 시각", () => {
-  const day = [point(14, 5), point(15, 4), point(16, 3), point(17, 1), point(18, -0.5), point(19, -2)];
-
-  it("지금 이후 처음 다른 기온대로 넘어가는 시각과 방향", () => {
-    expect(nextBandShift(day, 14)).toEqual({ hour: 18, feels: -0.5, band: "freezing", direction: "colder" });
-  });
-
-  it("체감 보정을 추천과 같이 반영한다 — 추위 탐(-3)이면 더 이르게, 더위 탐(+3)이면 바뀌지 않는다", () => {
-    expect(nextBandShift(day, 14, -3)).toEqual({ hour: 17, feels: 1, band: "freezing", direction: "colder" });
-    expect(nextBandShift(day, 14, 3)).toBeNull();
-  });
-
-  it("따뜻해지는 쪽도 찾는다", () => {
-    const morning = [point(7, 7), point(10, 8.5), point(13, 10)];
-    expect(nextBandShift(morning, 7)?.direction).toBe("warmer");
-    expect(nextBandShift(morning, 7)?.hour).toBe(13);
-  });
-
-  it("바뀌지 않거나 지금 이후 값이 없으면 null", () => {
-    expect(nextBandShift([point(9, 12), point(12, 14)], 9)).toBeNull();
-    expect(nextBandShift(day, 23)).toBeNull();
   });
 });
 
